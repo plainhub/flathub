@@ -1,0 +1,94 @@
+id: app.plainapp.plainapp
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: plainapp-desktop
+
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.rust-stable
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --device=usb
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+  - --filesystem=xdg-run/pipewire-0
+  - --filesystem=xdg-run/tray-icon:create
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  - --system-talk-name=org.bluez
+
+build-options:
+  append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_NET_OFFLINE: 'true'
+    YARN_ENABLE_NETWORK: '0'
+    YARN_ENABLE_TELEMETRY: '0'
+    YARN_ENABLE_GLOBAL_CACHE: '0'
+
+modules:
+  - name: plainapp-research
+    buildsystem: simple
+    sources:
+      - type: git
+        url: https://github.com/plainhub/plain-desktop.git
+        commit: 914d7657afa80cfdb6eee02e268161de4ddaa4e4
+        dest: plain-desktop
+      - cargo-sources.json
+      - node-sources.json
+      - type: archive
+        url: https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.16.0.tgz
+        sha512: df750b514bdc13c58bc33cd69c67a8d503c33d271836962107cccc4c959d4e03190b1691aa60abe90dd90f5f78ff50b44dc49d37b02eb29543f051a54b382f15
+        dest: tools/yarn
+
+    build-commands:
+      - |
+        set -eu
+        root="$PWD"
+        ln -s flatpak-cargo/git/plain-core-0e081b4 plain-core
+        mkdir -p tools/bin
+        ln -s ../yarn/bin/yarn.js tools/bin/yarn
+        chmod +x tools/yarn/bin/yarn.js
+        export PATH="$root/tools/bin:$PATH"
+        export CARGO_HOME="$root/cargo"
+        export XDG_CACHE_HOME="$root/flatpak-node/cache"
+        export YARN_GLOBAL_FOLDER="$root/flatpak-node/yarn-berry"
+        export YARN_CACHE_FOLDER="$YARN_GLOBAL_FOLDER/cache"
+        cd plain-desktop
+        node --version
+        rustc --version
+        cargo --version
+        test "$(yarn --version)" = 4.16.0
+        pkg-config --print-errors --exists webkit2gtk-4.1 libpipewire-0.3 libspa-0.2
+        yarn plugin import "$root/flatpak-node/flatpak-yarn.js"
+        yarn convertToZip "$root/tools/bin/yarn"
+        yarn install --immutable --immutable-cache
+        bash build-desktop.sh --bundles deb
+
+        set -- target/release/bundle/deb/*.deb
+        test "$#" -eq 1
+        test -f "$1"
+        deb="$PWD/$1"
+        mkdir -p "$root/deb-extract"
+        (cd "$root/deb-extract"; ar x "$deb"; tar -xf data.tar.*)
+        usr="$root/deb-extract/usr"
+        appid=app.plainapp.plainapp
+        install -Dm755 "$usr/bin/plainapp-desktop" /app/bin/plainapp-desktop
+        for icon in "$usr"/share/icons/hicolor/*/apps/plainapp-desktop.png; do
+          size="$(basename "$(dirname "$(dirname "$icon")")")"
+          install -Dm644 "$icon" "/app/share/icons/hicolor/$size/apps/$appid.png"
+        done
+        mkdir -p /app/share/applications
+        sed "s/^Icon=plainapp-desktop$/Icon=$appid/" "$usr/share/applications/PlainApp.desktop" > "/app/share/applications/$appid.desktop"
+        install -Dm644 "src-tauri/linux/$appid.metainfo.xml" "/app/share/metainfo/$appid.metainfo.xml"
+        install -Dm644 LICENSE /app/share/licenses/plainapp/Desktop-LICENSE
+        install -Dm644 "$root/plain-core/LICENSE" /app/share/licenses/plainapp/Core-LICENSE
+
